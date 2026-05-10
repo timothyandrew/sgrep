@@ -91,5 +91,41 @@ func main() {
 	Store(notFound, ReturnIndex(0))
 	RET()
 
+	// XorBytesAVX512 streams every 64-byte chunk of data through a single
+	// VPXORQ into the 64-byte buffer pointed to by acc. It is intentionally
+	// load-bound: one load + one register-register XOR per chunk, no
+	// branches, no compares. Use it as a memory-bandwidth probe.
+	TEXT("XorBytesAVX512", NOSPLIT, "func(data []byte, acc *[64]byte)")
+	Doc("XorBytesAVX512 XOR-folds every 64-byte chunk of data into the 64-byte buffer at acc.",
+		"Designed as a load-bound bandwidth probe: one VMOVDQU8 + one VPXORQ per chunk.")
+
+	xBase := Load(Param("data").Base(), GP64())
+	xLen := Load(Param("data").Len(), GP64())
+	xAcc := Load(Param("acc"), GP64())
+
+	xVec := ZMM()
+	VMOVDQU8(Mem{Base: xAcc}, xVec)
+
+	xLimit := GP64()
+	MOVQ(xLen, xLimit)
+	SUBQ(Imm(64), xLimit)
+
+	CMPQ(xLimit, Imm(0))
+	JL(LabelRef("xor_done"))
+
+	xi := GP64()
+	XORQ(xi, xi)
+
+	Label("xor_loop")
+	CMPQ(xi, xLimit)
+	JG(LabelRef("xor_done"))
+	VPXORQ(Mem{Base: xBase, Index: xi, Scale: 1}, xVec, xVec)
+	ADDQ(Imm(64), xi)
+	JMP(LabelRef("xor_loop"))
+
+	Label("xor_done")
+	VMOVDQU8(xVec, Mem{Base: xAcc})
+	RET()
+
 	Generate()
 }

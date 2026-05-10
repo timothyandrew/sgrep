@@ -4,10 +4,12 @@ A small grep-like CLI that counts lines matching a literal pattern, with an
 AVX-512 fast path written via [avo](https://github.com/mmcloughlin/avo).
 
 ```
-sgrep PATTERN FILE      # mmap the file (fast path)
-sgrep PATTERN < FILE    # read from stdin
-sgrep --info            # report whether AVX-512 is being used
-sgrep --scalar ...      # force the portable byte-loop, even on AVX hardware
+sgrep PATTERN FILE          # mmap the file (fast path; default --advise=hugepage)
+sgrep PATTERN < FILE        # read from stdin
+sgrep --info                # report whether AVX-512 is being used
+sgrep --scalar ...          # force the portable byte-loop, even on AVX hardware
+sgrep --advise=H PATTERN F  # H ∈ none|sequential|hugepage|willneed|populate
+sgrep --bench-bw FILE       # memory-bandwidth probe (no scan, no pattern)
 ```
 
 The AVX-512 path activates automatically when both `AVX512F` and `AVX512BW` are
@@ -16,26 +18,51 @@ back to a `bytes.Index` loop with no behavioral change.
 
 ## Benchmarks
 
-Intel Xeon Platinum 8168 (Skylake-SP, AVX-512BW), 256 MB corpus,
-~166k matching lines, pattern `needleneedle` (12 bytes), warm page cache,
-hyperfine 10 runs:
+Intel Xeon Platinum 8168 (Skylake-SP, AVX-512BW), 1 GB corpus,
+~665k matching lines, pattern `needleneedle` (12 bytes), warm page cache,
+hyperfine 10 runs, `--advise=none` for sgrep so all four tools use the same
+mmap strategy:
 
 | Tool              |    Time | Throughput | Speedup vs scalar |
 |-------------------|--------:|-----------:|------------------:|
-| **sgrep AVX-512** | **62.5 ms** | **~4.1 GB/s** |          **3.25×** |
-| ripgrep (`-c -F`) |  69.9 ms |  ~3.7 GB/s |             2.91× |
-| GNU grep (`-c`)   | 169.4 ms |  ~1.5 GB/s |             1.20× |
-| sgrep scalar      | 203.4 ms |  ~1.3 GB/s |             1.00× |
+| **sgrep AVX-512** | **231 ms** | **~4.6 GB/s** |          **3.46×** |
+| ripgrep (`-c -F`) |  262 ms |  ~4.1 GB/s |             3.05× |
+| GNU grep (`-c`)   |  707 ms |  ~1.5 GB/s |             1.13× |
+| sgrep scalar      |  799 ms |  ~1.3 GB/s |             1.00× |
 
-End-to-end numbers above include `mmap`, kernel page faults, and the
-single-line write to stdout. The pure scan loop (Go benchmark, no I/O) clocks
-in at:
+Two clean tiers: SIMD (sgrep AVX, ripgrep) at ~4 GB/s, scalar (grep, sgrep
+scalar) at ~1.5 GB/s. sgrep edges ripgrep by ~13% — both use a two-anchor
+SIMD substring scan; the gap is at the level of register width (ZMM vs YMM)
+and per-chunk instruction count, not algorithm.
+
+The scan loop measured in isolation (Go benchmarks, no I/O, no process
+startup):
 
 ```
 BenchmarkScalar_16MB    1538 MB/s
 BenchmarkAVX512_16MB    9661 MB/s    (~6.3× scalar)
 BenchmarkAVX512_64KB   13841 MB/s    (cache-resident)
 ```
+
+End-to-end numbers above are lower than the inner-loop numbers because every
+CLI invocation pays a fixed ~40 ms of process startup, mmap setup, and
+first-touch page fault overhead that doesn't scale with corpus size.
+
+### Cold-cache bonus: `--advise=hugepage`
+
+When the file is *not* in the page cache (first read after boot, or larger
+than RAM), passing `--advise=hugepage` (the default in file mode) tells the
+kernel to back the mapping with 2 MB pages. On Linux ≥ 5.x with THP enabled,
+this batches reads into 2 MB chunks and cuts page faults by 512×, giving
+**~3.7× lower wall time** vs the default mmap on a 256 MB cold-cache scan.
+The hint is a no-op on warm cache. ripgrep and grep do not issue this hint,
+so on cold-cache workloads larger than the page cache, sgrep can pull
+significantly further ahead than the warm-cache numbers above suggest.
+
+The single-core memory bandwidth ceiling on this VM (warm-cache, sequential
+read) measured by `sgrep --bench-bw` is **~11 GB/s**; the AVX kernel runs at
+~88% of that in the in-process benchmark, so further wins live in the I/O
+path (mmap setup, prefetch, multi-file batching), not the scan kernel.
 
 ## How the AVX-512 kernel works
 

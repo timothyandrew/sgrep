@@ -48,3 +48,26 @@ next:
 done_notfound:
 	MOVQ DI, ret+40(FP)
 	RET
+
+// func XorBytesAVX512(data []byte, acc *[64]byte)
+// Requires: AVX512BW, AVX512F
+TEXT ·XorBytesAVX512(SB), NOSPLIT, $0-32
+	MOVQ     data_base+0(FP), AX
+	MOVQ     data_len+8(FP), CX
+	MOVQ     acc+24(FP), DX
+	VMOVDQU8 (DX), Z0
+	SUBQ     $0x40, CX
+	CMPQ     CX, $0x00
+	JL       xor_done
+	XORQ     BX, BX
+
+xor_loop:
+	CMPQ   BX, CX
+	JG     xor_done
+	VPXORQ (AX)(BX*1), Z0, Z0
+	ADDQ   $0x40, BX
+	JMP    xor_loop
+
+xor_done:
+	VMOVDQU8 Z0, (DX)
+	RET

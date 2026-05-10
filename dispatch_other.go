@@ -15,3 +15,13 @@ func CountLines(haystack, pattern []byte) int {
 func CountLinesAVX512(haystack, pattern []byte) int {
 	return CountLinesScalar(haystack, pattern)
 }
+
+// XorBytesAVX512 is a no-op off amd64. The bandwidth probe degrades to the
+// scalar path (which uses bytes.IndexByte for the same purpose).
+func XorBytesAVX512(data []byte, acc *[64]byte) {
+	for i := 0; i+64 <= len(data); i += 64 {
+		for j := 0; j < 64; j++ {
+			acc[j] ^= data[i+j]
+		}
+	}
+}

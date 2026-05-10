@@ -10,3 +10,7 @@ package sgrep
 // The caller is responsible for verifying the full pattern match
 // and for handling the trailing window of <64 bytes.
 func ScanAVX512(haystack []byte, first byte, last byte, offset int) int
+
+// XorBytesAVX512 XOR-folds every 64-byte chunk of data into the 64-byte buffer at acc.
+// Designed as a load-bound bandwidth probe: one VMOVDQU8 + one VPXORQ per chunk.
+func XorBytesAVX512(data []byte, acc *[64]byte)
