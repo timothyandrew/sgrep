@@ -1,0 +1,5 @@
+/dist/
+/sgrep
+/bench/corpus.txt
+/bench/results.md
+*.test
